@@ -3,6 +3,10 @@ const MATHROOM_SYNC_URL = 'https://zuemhjhcgxzjivxvucbp.supabase.co/functions/v1
 const MATHROOM_TRIAL_SLOT_URL = 'https://zuemhjhcgxzjivxvucbp.supabase.co/functions/v1/crm-check-trial-slot';
 const MATHROOM_STATUS_URL = 'https://zuemhjhcgxzjivxvucbp.supabase.co/functions/v1/crm-trial-status';
 const MATHROOM_ACCESS_URL = 'https://zuemhjhcgxzjivxvucbp.supabase.co/functions/v1/mathroom-access-admin';
+const MATHROOM_GROUPS_SYNC_URL = 'https://zuemhjhcgxzjivxvucbp.supabase.co/functions/v1/crm-sync-groups';
+// This is deliberately separate from the legacy trial-sync feature flag.
+// Keep OFF until v108/v109/v110 migrations and the Edge Function are deployed and tested.
+const MATHROOM_GROUP_SYNC_ENABLED = false;
 // Связь CRM с Mathroom выключена: ни одного запроса к Mathroom/Supabase не отправляется.
 // Чтобы включить обратно, поставьте true.
 const MATHROOM_ENABLED = false;
@@ -1987,6 +1991,43 @@ document.addEventListener('click',async e=>{
 });
 
 
+
+async function syncCrmGroupsToMathroom({groupId='',dryRun=false}={}){
+  if(!MATHROOM_GROUP_SYNC_ENABLED)throw new Error('Синхронизация групп Mathroom пока не подключена. Разверните серверную функцию и включите MATHROOM_GROUP_SYNC_ENABLED.');
+  if(!token)throw new Error('Сессия CRM не найдена. Войдите снова.');
+  let response;
+  try{
+    response=await fetch(MATHROOM_GROUPS_SYNC_URL,{
+      method:'POST',mode:'cors',cache:'no-store',
+      headers:{'Content-Type':'application/json','Accept':'application/json'},
+      body:JSON.stringify({sessionToken:token,groupId:String(groupId||''),dryRun:!!dryRun})
+    });
+  }catch{
+    throw new Error('Нет соединения с сервисом синхронизации Mathroom');
+  }
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok||data.failed||data.ok!==true){
+    const first=(data.results||[]).find(x=>x.status==='error');
+    throw new Error(first?.error||data.error||'Ошибка синхронизации групп');
+  }
+  return data;
+}
+async function syncGroupAfterCrmMutation(groupId){
+  // CRM is authoritative; a failed downstream write must not roll back CRM edits.
+  if(!MATHROOM_GROUP_SYNC_ENABLED)return;
+  try{
+    const result=await syncCrmGroupsToMathroom({groupId});
+    const label=result.synced===1?'Группа обновлена в Mathroom':'Синхронизация Mathroom завершена';
+    const status=$('#crmGroupSyncState');
+    if(status)status.textContent=label;
+  }catch(e){
+    const status=$('#crmGroupSyncState');
+    if(status)status.textContent='Mathroom не обновлён: '+e.message;
+    toast('Группа сохранена в CRM, но Mathroom не синхронизирован. Повторите вручную.');
+    console.warn('[CRM → Mathroom group sync]',e);
+  }
+}
+
 // ---------- Группы ----------
 const GROUP_WEEKDAYS={
   1:'Понедельник',2:'Вторник',3:'Среда',4:'Четверг',5:'Пятница',6:'Суббота',7:'Воскресенье'
@@ -2260,6 +2301,8 @@ function resetGroupForm(){
   $('#groupInitialDuration').value=60;
   currentGroupAttendanceAt='';
   $('#groupSave').textContent='Создать группу';
+  $('#crmSyncGroup').disabled=true;
+  $('#crmGroupSyncState').textContent='Сначала создайте группу.';
 }
 function populateGroupMemberSelect(){
   const select=$('#groupMemberStudent');
@@ -2330,6 +2373,8 @@ function renderGroupDrawer(){
   $('#groupStatus').value=g.status||'Набор';
   $('#groupNotes').value=g.notes||'';
   $('#groupSave').textContent='Сохранить изменения';
+  $('#crmSyncGroup').disabled=!MATHROOM_GROUP_SYNC_ENABLED;
+  $('#crmGroupSyncState').textContent=MATHROOM_GROUP_SYNC_ENABLED?'CRM → Mathroom: доступна синхронизация':'CRM → Mathroom: серверная интеграция пока не включена';
 
   $('#groupSlotsCount').textContent=`${slots.length} в неделю`;
   $('#groupSlotsList').innerHTML=slots.map(s=>`
@@ -2361,6 +2406,37 @@ function openGroup(id=null){
   renderGroupDrawer();
   $('#groupDrawer').classList.add('open');
 }
+
+$('#crmSyncGroupsAll').disabled=!MATHROOM_GROUP_SYNC_ENABLED;
+$('#crmSyncGroupsAll').addEventListener('click',async()=>{
+  const btn=$('#crmSyncGroupsAll');
+  if(!MATHROOM_GROUP_SYNC_ENABLED)return toast('Синхронизация групп ещё не подключена');
+  btn.disabled=true;
+  const previous=btn.textContent;btn.textContent='Проверяю…';
+  try{
+    const preview=await syncCrmGroupsToMathroom({dryRun:true});
+    const names=(preview.results||[]).map(x=>x.groupName||x.crmGroupId).slice(0,10).join(', ');
+    if(!confirm(`Отправить в Mathroom ${preview.checked} групп(ы)?\n\n${names}${preview.checked>10?'…':''}\n\nСоздание и обновление выполняются только для групп CRM. История уроков не перезаписывается.`))return;
+    btn.textContent='Синхронизирую…';
+    const result=await syncCrmGroupsToMathroom();
+    toast(`Mathroom: синхронизировано групп — ${result.synced}`);
+  }catch(e){showError(e.message)}
+  finally{btn.disabled=!MATHROOM_GROUP_SYNC_ENABLED;btn.textContent=previous}
+});
+$('#crmSyncGroup').addEventListener('click',async()=>{
+  if(!currentGroup)return toast('Сначала сохраните группу');
+  const btn=$('#crmSyncGroup');btn.disabled=true;
+  try{
+    const preview=await syncCrmGroupsToMathroom({groupId:currentGroup.id,dryRun:true});
+    const group=preview.results?.[0];
+    if(!confirm(`Синхронизировать «${currentGroup.name}» с Mathroom?\nУчеников: ${group?.students??0}, занятий в неделю: ${group?.slots??0}`))return;
+    const result=await syncCrmGroupsToMathroom({groupId:currentGroup.id});
+    $('#crmGroupSyncState').textContent='Синхронизировано: '+result.synced;
+    toast('Группа синхронизирована с Mathroom');
+  }catch(e){showError(e.message);$('#crmGroupSyncState').textContent='Ошибка синхронизации: '+e.message}
+  finally{btn.disabled=!MATHROOM_GROUP_SYNC_ENABLED}
+});
+
 $('#newGroupBtn').onclick=()=>openGroup();
 $('#groupClose').onclick=()=>$('#groupDrawer').classList.remove('open');
 $('#groupDrawer .shade').onclick=()=>$('#groupDrawer').classList.remove('open');
@@ -2376,6 +2452,7 @@ $('#groupSave').onclick=async()=>{
       await bootstrap();
       currentGroup=STATE.groups.find(g=>String(g.id)===String(currentGroup.id));
       renderGroupDrawer();
+      if(currentGroup)await syncGroupAfterCrmMutation(currentGroup.id);
       toast('Группа сохранена');
     }else{
       const d=await api('createGroup',{
@@ -2385,7 +2462,7 @@ $('#groupSave').onclick=async()=>{
       });
       await bootstrap();
       currentGroup=STATE.groups.find(g=>String(g.id)===String(d.id));
-      if(currentGroup)renderGroupDrawer();
+      if(currentGroup){renderGroupDrawer();await syncGroupAfterCrmMutation(currentGroup.id)}
       toast('Группа создана');
     }
   }catch(e){showError(e.message)}
@@ -2420,6 +2497,7 @@ $('#groupAddSlot').onclick=async()=>{
     await bootstrap();
     currentGroup=STATE.groups.find(g=>String(g.id)===String(currentGroup.id));
     renderGroupDrawer();
+    await syncGroupAfterCrmMutation(currentGroup.id);
     toast('Время добавлено');
   }catch(e){showError(e.message)}
 };
@@ -2438,6 +2516,7 @@ $('#groupAddMember').onclick=async()=>{
     await bootstrap();
     currentGroup=STATE.groups.find(g=>String(g.id)===String(currentGroup.id));
     renderGroupDrawer();
+    await syncGroupAfterCrmMutation(currentGroup.id);
     toast('Ученик добавлен в группу');
   }catch(e){showError(e.message)}
 };
@@ -2457,6 +2536,7 @@ document.addEventListener('click',async e=>{
       await bootstrap();
       currentGroup=STATE.groups.find(g=>String(g.id)===String(currentGroup.id));
       renderGroupDrawer();
+      await syncGroupAfterCrmMutation(currentGroup.id);
       toast('Время удалено');
     }catch(err){showError(err.message)}
     return;
@@ -2469,6 +2549,7 @@ document.addEventListener('click',async e=>{
       await bootstrap();
       currentGroup=STATE.groups.find(g=>String(g.id)===String(currentGroup.id));
       renderGroupDrawer();
+      await syncGroupAfterCrmMutation(currentGroup.id);
       toast('Ученик убран из группы');
     }catch(err){showError(err.message)}
   }

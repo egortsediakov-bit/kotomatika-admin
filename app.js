@@ -2333,7 +2333,7 @@ function populateGroupMemberSelect(){
   if(!students.length){
     select.innerHTML=`<option value="">Нет доступных учеников ${esc(groupGrade)} класса</option>`;
   }
-  if(addBtn)addBtn.disabled=!students.length;
+  if(addBtn)addBtn.disabled=!students.length||groupMembers(currentGroup.id).length>=7;
 }
 function renderGroupDrawer(){
   if(!currentGroup)return;
@@ -2447,7 +2447,7 @@ $('#groupSave').onclick=async()=>{
     if(currentGroup){
       await api('updateGroup',{
         id:currentGroup.id,name:$('#groupName').value,grade:$('#groupGrade').value,program:$('#groupProgram').value,
-        teacher:$('#groupTeacher').value,capacity:cleanPositiveInt($('#groupCapacity').value,6),status:$('#groupStatus').value,notes:$('#groupNotes').value
+        teacher:$('#groupTeacher').value,capacity:Math.min(7,cleanPositiveInt($('#groupCapacity').value,6)),status:$('#groupStatus').value,notes:$('#groupNotes').value
       });
       await bootstrap();
       currentGroup=STATE.groups.find(g=>String(g.id)===String(currentGroup.id));
@@ -2457,7 +2457,7 @@ $('#groupSave').onclick=async()=>{
     }else{
       const d=await api('createGroup',{
         name:$('#groupName').value,grade:$('#groupGrade').value,program:$('#groupProgram').value,
-        teacher:$('#groupTeacher').value,capacity:cleanPositiveInt($('#groupCapacity').value,6),status:$('#groupStatus').value,notes:$('#groupNotes').value,
+        teacher:$('#groupTeacher').value,capacity:Math.min(7,cleanPositiveInt($('#groupCapacity').value,6)),status:$('#groupStatus').value,notes:$('#groupNotes').value,
         weekday:$('#groupInitialWeekday').value,startTime:$('#groupInitialTime').value,durationMin:cleanPositiveInt($('#groupInitialDuration').value,60)
       });
       await bootstrap();
@@ -2503,6 +2503,7 @@ $('#groupAddSlot').onclick=async()=>{
 };
 $('#groupAddMember').onclick=async()=>{
   if(!currentGroup)return;
+  if(groupMembers(currentGroup.id).length>=7)return toast('Группа заполнена: максимум 7 учеников');
   const studentId=$('#groupMemberStudent').value;
   if(!studentId){toast(`Нет доступного ученика ${schoolGradeKey(currentGroup.grade)||''} класса`.trim());return}
   const student=STATE.students.find(s=>String(s.id)===String(studentId));

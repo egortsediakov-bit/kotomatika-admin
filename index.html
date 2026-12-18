@@ -301,7 +301,7 @@
     <section class="page" id="page-groups">
       <div class="head">
         <div><em>Школа</em><h1>Группы</h1></div>
-        <div class="head-actions"><button id="newGroupBtn" class="primary-btn">+ Группа</button></div>
+        <div class="head-actions"><button id="crmSyncGroupsAll" type="button" title="Синхронизация групп CRM → Mathroom (после подключения сервера)">↻ В Mathroom</button><button id="newGroupBtn" class="primary-btn">+ Группа</button></div>
       </div>
 
       <div class="metrics group-metrics">
@@ -854,7 +854,7 @@
     <label>Длительность, мин<input id="groupInitialDuration" type="number" min="30" max="240" value="60"></label>
   </div>
 
-  <button id="groupSave" class="save">Сохранить группу</button>
+  <button id="groupSave" class="save">Сохранить группу</button><button id="crmSyncGroup" type="button" class="save" style="margin-top:8px" title="Отправить текущий состав группы в Mathroom">↻ Синхронизировать с Mathroom</button><small id="crmGroupSyncState" class="muted" role="status" aria-live="polite"></small>
 
   <div id="groupDangerZone" class="danger-zone" hidden>
     <div><b>Удалить группу</b><small>Удалятся расписание, состав и посещаемость этой группы. Карточки учеников, оплаты и индивидуальные занятия останутся.</small></div>
